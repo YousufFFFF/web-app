@@ -1,4 +1,4 @@
-# prpocket-workflow: 2
+# prpocket-workflow: 3
 # PRPocket: lives at .github/workflows/prpocket-fix.yml on the DEFAULT branch of your fork.
 #
 # Claude works on a staging branch (prpocket/fix-<id>). Your PR only moves when you confirm in the app.
@@ -73,17 +73,20 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # Claude can read and edit while this runs. The check script waits for it.
+      # Claude can read and edit while this runs. Both scripts wait for it.
       - name: Install dependencies in the background
         run: |
           nohup bash -c '(npm ci) > /tmp/prpocket-install.log 2>&1; echo $? > /tmp/prpocket-install.done' > /dev/null 2>&1 &
-          cat > /tmp/prpocket-check.sh <<'SH'
+          cat > /tmp/prpocket-wait.sh <<'SH'
           while [ ! -f /tmp/prpocket-install.done ]; do sleep 1; done
           if [ "$(cat /tmp/prpocket-install.done)" != 0 ]; then
             echo "Installing dependencies failed:"
             tail -n 40 /tmp/prpocket-install.log
             exit 1
           fi
+          SH
+          cat > /tmp/prpocket-check.sh <<'SH'
+          bash /tmp/prpocket-wait.sh || exit 1
           npm test
           SH
 
@@ -98,7 +101,13 @@ jobs:
             ${{ inputs.instruction }}
 
             The original project's latest code is already fetched as ${{ steps.upstream.outputs.ref }}.
-            Merge it only if the task asks for that. Don't rebase.
+            Merge it only if the task asks for that, or in the case below. Don't rebase.
+
+            For a failing check, first compare it with the files this branch changes. If the branch didn't cause it,
+            don't investigate further. If the branch is behind the original project, merge the latest code and push:
+            that runs the checks again. If it is up to date, change nothing and say the check only needs a re-run.
+
+            Dependencies are still installing. Before running anything that needs them, run exactly: bash /tmp/prpocket-wait.sh
 
             When you have changed something, run exactly: bash /tmp/prpocket-check.sh
             If it passes, commit, then push with exactly: git push origin HEAD
@@ -107,8 +116,8 @@ jobs:
             If the task can't be done or is unclear, commit nothing and say why.
             End with one or two plain sentences on what you did. They are public, so include no secrets.
           claude_args: |
-            --max-turns 20
-            --allowedTools "Edit,Write,Bash(bash /tmp/prpocket-check.sh),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(git merge:*),Bash(git push origin HEAD)"
+            --max-turns 40
+            --allowedTools "Edit,Write,Bash(bash /tmp/prpocket-wait.sh),Bash(bash /tmp/prpocket-check.sh),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(git merge:*),Bash(git push origin HEAD)"
 
       # The app shows this when there is no change to review. On a public fork, anyone can read it.
       - name: Pass on Claude's closing message
